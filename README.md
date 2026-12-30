@@ -1,6 +1,10 @@
 # sayo.py: program a SayoDevice 2x3 macropad from the command line
 
-This project was 100% vibe coded.
+This project was 100% vibe coded. It was tested on the following model and firmware version:
+
+```
+model 0x0006  firmware 0x007a
+```
 
 `sayo.py` sets what each key on a **SayoDevice 2x3 RGB** macropad does, and its colour, without
 the official web configurator. It is a single Python 3 file.

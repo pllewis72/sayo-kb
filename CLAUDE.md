@@ -147,25 +147,28 @@ changes every key that points to it.
   `scripts` (slot bytes with trailing zeros stripped, hex). `restore` rewrites only records that
   differ. It pads scripts with zeros to the full slot size, so leftover bytes are cleared. Older
   backups without `passwords`/`scripts` leave the slots as they are.
-- Tested only against a simulated device (2026-12-30). Not yet run on hardware.
+- `backup` and `restore` with slots worked on hardware (2026-12-30). `clear-slot` has only
+  been tested against a simulated device.
 
-## Current device state (end of Linux session)
-Everything was written with `--no-save` (RAM only) and is undone by unplugging, except
-possibly script slot 0: it's unknown whether script writes go straight to flash.
-- All key lights: #00ff00 (factory: #404040).
-- Password slot 0 = `asdf`. Key 1 layer 0 = mode 8, which types slot 0.
-- Script slot 0 = types `Hi from script!` then EXIT (129 B). Key 2 layer 0 = mode 64.
-- **Awaiting the user's confirmation** that key 1 types `asdf` and key 2 runs the script.
-  If key 2 does nothing, the mode 64+N mapping is wrong: look at how the Dart code builds the
-  script key mode (search main.dart.js near `"\\uarg0\\uarg1\\uarg2\\uarg3~script"`).
-- `save` (cmd 0x0d) has never been run on this device.
+## Current device state (2026-12-30, Mac)
+- **Factory defaults**, restored with `restore sayo-factory.json` and saved to flash. This was
+  the first `save` (0x0d) run on this device; it worked.
+- `sayo-factory.json` (gitignored, like all `*.json`) was rebuilt from
+  `backup-2026-12-30-mac.json`: keys 0-5 type 1-6 on L0/L1, L2-4 empty, light L0 `00 01 64 64
+  40 40 40 01` (grey, while pressed, on/off 100), L1-4 zero with byte 7 = 01; all text and
+  script slots empty. Doesn't cover 0x12 colour tables, 0x03 options, 0x17 strings or 0x19 names.
+- The macOS hidapi path works on real hardware.
+- The green-at-rest/red-while-pressed test on key 2 (script slot 1 = mode 65:
+  `LED_CTRL 2; LED_COL #ff0000; PRESS_GK 3; WAIT_IF_PRESS; RELEASE_GK 3; LED_CTRL 255`) **did
+  not work**, and the user didn't say how. So whether mode 64+N runs a script, and whether
+  script LED n = key n, are both still unconfirmed.
+- Script persistence is unclear: slot 0 survived an unplug without `save`, but slot 1 was
+  empty again before the reset.
 
 ## Open items / next steps
-1. Run on the Mac: `python3 -m pip install hidapi`, then `python3 sayo.py info`, then `dump`.
-   Fix `HidapiTransport` if interface selection or report-id framing differs.
-2. Confirm the text (mode 8) and script (mode 64) keys on hardware, then test `save`.
-3. Test `clear-slot`, and `backup`/`restore` with slots, on hardware (`--no-save` first).
-   Make a fresh backup on the Mac, because `sayo-backup-original.json` isn't here.
+1. (Done: macOS hidapi works.)
+2. Confirm the text (mode 8) and script (mode 64+N) keys on hardware.
+3. Test `clear-slot` on hardware (`--no-save` first).
 4. Optional: script names (0x19 write), strings (0x17, Windows-only typing), media/mouse
    helpers (the modes are known), and decoding the 0x03 options record.
 
