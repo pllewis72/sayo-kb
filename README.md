@@ -160,7 +160,7 @@ Write a script, then bind a key to it:
 python3 sayo.py set-script 0 'TYPE "Hello from the macropad!"; PRESS_GK enter; RELEASE_GK enter'
 python3 sayo.py bind-script 2 0          # key 2 runs script slot 0
 ```
-Separate statements with `;` or newlines. `#` starts a comment. For longer scripts, put the
+Separate statements with `;` or newlines. `# ` (a hash followed by a space) starts a comment, so colours like `#ff0000` are safe. For longer scripts, put the
 statements in a file and run `set-script 0 myscript.txt --file`.
 
 | Statement | Does |
