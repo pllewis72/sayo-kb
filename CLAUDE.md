@@ -1,0 +1,191 @@
+# SayoDevice 2x3 RGB programmer — project context
+
+Goal: a Python 3 command-line tool (`sayo.py`) for Linux and macOS that **fully replaces Sayo's
+official web configurator** (sayodevice.com) for the user's macropad. The user does not want
+to use the official configurator at all, including for capturing samples. Everything here was
+worked out on Linux on 2026-12-30, then moved to a MacBook.
+
+## Files
+- `sayo.py`: the tool, a single file. Linux: standard library only. macOS/Windows: needs `hidapi`.
+- `sayo-backup-original.json`: the factory key and light records. Restore with
+  `python3 sayo.py restore sayo-backup-original.json`. Password, string and script slots were
+  all empty at the factory, so they aren't in it. **Not present on the Mac** (left on the Linux
+  machine?). Backups made by the current `sayo.py` also include text and script slots.
+- `tools/wasmdis.py`, `tools/trace.py`: a minimal WASM decoder used to reverse-engineer the
+  vendor's protocol library (see "How the protocol was found").
+
+## Device
+- USB `8089:000c`, "SayoDevice 2x3 RGB", model code 0x0006, firmware 0x007a.
+- Interface 0 is the boot keyboard. Interface 1 is vendor HID config (EP 0x03 OUT,
+  EP 0x82 IN, 64-byte reports).
+- 6 keys. Index 0-2 is the top row, left to right; 3-5 is the bottom row. 5 Fn layers (0-4).
+- Factory bindings: keys 0-5 type `1`-`6` on layers 0 and 1. Lights grey #404040, on only
+  while pressed (trigger=1).
+- Commands the device lists as supported (from info cmd 0x00):
+  `01 02 03 0d 0e 10 11 12 16 17 18 19 1a 1e 1f`.
+
+## Platform notes
+- **Linux:** the kernel's usbhid probe of interface 1 times out (`-110`, about 36 s after
+  plugging in), so it gets no hidraw node. `sayo.py` claims the interface through usbfs
+  ioctls on `/dev/bus/usb/BBB/DDD`. It needs the udev rule
+  `SUBSYSTEMS=="usb", ATTRS{idVendor}=="8089", MODE="0660", TAG+="uaccess"`
+  in `/etc/udev/rules.d/70-sayodevice.rules`. Wait about 40 s after replugging.
+- **macOS: NOT YET TESTED ON REAL HARDWARE.** It uses the hidapi path (`HidapiTransport`).
+  Install with `python3 -m pip install hidapi`; a venv may be needed with Homebrew Python.
+  It picks the interface with usage page 0xFF11, falling back to interface 1 or any page
+  ≥0xFF00. If no config interface is found, it prints every interface hidapi sees. Some
+  backends strip the report id from replies; the code re-adds it. This path was tested on
+  Linux only, through a stand-in `hid` module. Expected to work, because the official
+  configurator uses WebHID in Chrome on macOS.
+- **macOS findings (2026-12-30):** hidapi 0.16.0 is installed in the venv `~/workspace/venv/sayo`
+  (Homebrew python3 has no `hid`). On macOS, interface 1 is one composite HID device
+  (`DevSrvsID:…`) with collections 0xFF00/1, 0xFF11/2, keyboard 1/6, mouse 1/2, 1/1 and consumer
+  0x0C/1. Because of the keyboard collection, opening it fails with `0xE00002E2 not permitted`
+  until the terminal app (iTerm) gets **Input Monitoring** permission. `sayo.py` now opens
+  non-exclusively (`hid_darwin_set_open_exclusive(0)` via ctypes) and prints this hint.
+- `listen` (runs shell commands on key combos) is Linux-only (evdev + EVIOCGRAB). On macOS,
+  use `export-hammerspoon map.json` instead.
+
+## Protocol (v2, Report ID 0x21, 64-byte frames)
+```
+[0]   0x21 report id
+[1]   0x12 echo (replies: 0x12; unsolicited frames use 0x00)
+[2:4] checksum u16 LE = sum of all 32 LE u16 words of the frame, with this field set to 0
+[4:6] u16 LE: low 10 bits = payload_len + 4, high 6 bits = status
+[6]   command   [7] index   [8:] payload
+```
+- Read a record by sending an empty payload. Write by sending the full record; the device
+  acks, and `sayo.py` always reads back to verify.
+- Status: **0x10 with no payload = index doesn't exist** (used to count slots). Valid replies
+  also carry 0, 2, 3 or 0x11, so don't treat non-zero status as an error.
+- Checksum verified against a real captured 2x3 frame (kennedn/sayodevice-controller).
+
+### Opcodes (confirmed from the vendor WASM, see below)
+| cmd | meaning | notes |
+|---|---|---|
+| 0x00 | device info | model u16, fw u16, …, supported-command list |
+| 0x01 | device name | UTF-16LE |
+| 0x02 | system info | |
+| 0x03 | device options | |
+| **0x05 / 0x06** | **LOCK / UNLOCK device** | **NEVER SEND** (device-lock PIN, 4-32 ASCII) |
+| 0x0d | save all to flash | payload `96 72` |
+| **0x0e** | **reboot / factory recovery / bootloader** | **NEVER SEND** |
+| 0x10 | key binding, 56-B record per key | |
+| 0x11 | key light, 56-B record per key | |
+| 0x12 | color tables | |
+| 0x16 | passwords = "type this text" table | 16 slots × 32 B, zero-padded ASCII, 4-32 chars |
+| 0x17 | strings (Unicode/GBK) | 56-B records; typed via Alt+numpad, Windows only |
+| 0x18 | unknown | not referenced anywhere in the vendor library: don't send |
+| 0x19 | script names | 56-B records |
+| 0x1a | scripts | 8 slots (index = slot), 512 B each, see below |
+| 0x15 0x13 0x14 0x1c 0x1d 0x1e 0x26 0x27 0x28 0x2a 0x2b 0x20 | others in the library | hall/analog, display assets (0x20), etc. Not needed on this device |
+
+`sayo.py send` refuses 0x05, 0x06 and 0x0e unless given `--force`.
+
+### Key record (cmd 0x10, 56 bytes)
+16-byte header, then 5 layers × 8 bytes, starting at offset 16.
+- Header: `01 00 00 00 | site_x u16 | site_y u16 | 08 07 08 07 | 64 00 00 00`. Site values are
+  1250/3150/5050 (x) and 1250/3150 (y). Preserve the header (read-modify-write).
+- Layer: `[mode, 0, 0, 0, P0, P1, P2, P3]`
+
+Key modes (from the configurator's table in main.dart.js):
+`0 default {mod,key}`, `1 keyboard {mod,key,key,key}`, `2 mouse {btn,dx,dy,scroll}`,
+`3 media {code,repeat}`, `4 tap/hold key`, `5 tap/hold media`, `6 two-step`, `7 key+indicator`,
+`8 password/text {slot, key-after, interval, lock_case}`, `9 A+B+C+D`, `10 loop {k,k,k,interval}`,
+`11 numlock layers`, `12 lock key`, `13 shortcut×3 {mod,k1,k2,k3}`, `14 one-click web`,
+`15 gamepad`, `48 string {slot, auto_enter 0=on}`, `59 axis`,
+`63 device option (0 reboot,1-3 leds,4-6 bt,16-19 brightness/speed,20 next led mode…)`,
+`64-127 script (args 4×u8)`, `240 script`, `128 Fn layer {layer}`, `129 SW layer {layer}`,
+`130 bt device`.
+Modifier mask: 01 LCtrl, 02 LShift, 04 LAlt, 08 LGui, 10 RCtrl, 20 RShift, 40 RAlt, 80 RGui.
+Keys use HID usage IDs (a=0x04, 1=0x1e, enter=0x28, F13=0x68).
+
+### Light record (cmd 0x11, 56 bytes)
+Same header. Each layer is `[effect | speed<<6, trigger, on_time, off_time, R, G, B, ?]`.
+Effects: 0 static, 1 indicator, 2 breathing, 3 breathing once, 4 wave, 6 switch, 7 switch once,
+8 blink, 9 blink once, 14 fade out, 15 fade in. Trigger: 0 always, 1 while pressed, 2 on release.
+
+### Scripts (cmd 0x1a)
+- Empty payload → u32 LE slot size (0x200).
+- Payload `u32 addr` → reply `u32 addr` + 52 data bytes.
+- Payload `u32 addr + data` (≤52 B) → write. **Writes go in whole 4-byte words**: an
+  unaligned tail byte gets dropped. `sayo.py` pads with 0x00 (END).
+- A key runs script slot N with **mode 64+N (assumed; awaiting the user's hardware test)**.
+  The 4 key params are passed into script registers.
+- VM (manual: Sayobot/SayoDevice_manual docs/en/docs/std/web_hid/script.md), little-endian:
+  `00 END`, `FF EXIT`, `06 n` sleep n ms, `0D u16` sleep, `05 n` sleep n×256,
+  `10 m`/`18 m` press/release modifier mask, `11 k`/`19 k` press/release key,
+  `12`/`1A` mouse button, `13`/`1B` media, `21 axis i8` mouse move (0 x, 1 y, 2 scroll),
+  `25 i16 i16` cursor position, `E0 n` select LED (FF = release), `E1 r g b` LED colour,
+  `F9` wait while released, `FA` wait while pressed, `FB`/`FC` exit if released/pressed,
+  `F5 n` jump to script n, `F8` jog mode, `02 u16` JMP, `03 i8` SJMP, `54`/`55` CALL/RET, …
+  Register-operand encoding is not documented (registers aren't used yet).
+- By default a script key toggles: one press starts the script, a second press stops it.
+
+## sayo.py commands
+`info`, `dump [--all-layers] [--raw]`, `backup F`, `restore F [--no-save]`, `save`,
+`set-key K combo [--layer]`, `set-layer K target`, `set-raw K MODE:P0:P1:P2:P3 [--light]`,
+`set-color K|all #rrggbb [--effect] [--trigger]`, `passwords`, `set-password SLOT TEXT`,
+`set-text K TEXT [--slot] [--then enter] [--interval]`, `scripts`,
+`set-script SLOT 'TYPE "hi"; SLEEP 50; PRESS_SK ctrl|shift; …' [--file]`,
+`bind-script K SLOT [--args a,b,c,d]`, `clear-slot text|script SLOT [--force]` (refuses if a
+key still points at the slot), `send OPCODE INDEX [hex] [--force]`,
+`listen map.json` (Linux), `export-hammerspoon map.json`.
+Global flags: `--debug` prints raw frames, `--hidapi` forces the hidapi path.
+Write commands save to flash unless given `--no-save`.
+
+### Slots (concept)
+Text (cmd 0x16, 16 slots) and scripts (cmd 0x1a, 8 slots) are numbered tables separate from the
+keys, because a key layer has only 8 bytes. A key layer stores just the slot number: mode 8 with
+P0 = text slot, or mode 64+N for script slot N. Several keys can share a slot, and editing a slot
+changes every key that points to it.
+- `clear-slot` scans every key and layer (`slot_users()`) and refuses if any still point at the
+  slot. A text slot is cleared to 32 zero bytes with `write_password_raw()`, because
+  `set_password()` enforces the 4-32 character minimum. A script slot is cleared by zeroing all
+  512 bytes.
+- `backup` JSON keys: `keys`, `lights` (56-B records, hex), `passwords` (32-B records, hex),
+  `scripts` (slot bytes with trailing zeros stripped, hex). `restore` rewrites only records that
+  differ. It pads scripts with zeros to the full slot size, so leftover bytes are cleared. Older
+  backups without `passwords`/`scripts` leave the slots as they are.
+- Tested only against a simulated device (2026-12-30). Not yet run on hardware.
+
+## Current device state (end of Linux session)
+Everything was written with `--no-save` (RAM only) and is undone by unplugging, except
+possibly script slot 0: it's unknown whether script writes go straight to flash.
+- All key lights: #00ff00 (factory: #404040).
+- Password slot 0 = `asdf`. Key 1 layer 0 = mode 8, which types slot 0.
+- Script slot 0 = types `Hi from script!` then EXIT (129 B). Key 2 layer 0 = mode 64.
+- **Awaiting the user's confirmation** that key 1 types `asdf` and key 2 runs the script.
+  If key 2 does nothing, the mode 64+N mapping is wrong: look at how the Dart code builds the
+  script key mode (search main.dart.js near `"\\uarg0\\uarg1\\uarg2\\uarg3~script"`).
+- `save` (cmd 0x0d) has never been run on this device.
+
+## Open items / next steps
+1. Run on the Mac: `python3 -m pip install hidapi`, then `python3 sayo.py info`, then `dump`.
+   Fix `HidapiTransport` if interface selection or report-id framing differs.
+2. Confirm the text (mode 8) and script (mode 64) keys on hardware, then test `save`.
+3. Test `clear-slot`, and `backup`/`restore` with slots, on hardware (`--no-save` first).
+   Make a fresh backup on the Mac, because `sayo-backup-original.json` isn't here.
+4. Optional: script names (0x19 write), strings (0x17, Windows-only typing), media/mouse
+   helpers (the modes are known), and decoding the 0x03 options record.
+
+## How the protocol was found (to repeat or extend)
+1. Public reverse-engineering: ieremi/osikiri (v2 framing, 56-B records),
+   kennedn/sayodevice-controller (a real 2x3 light frame), Kaekey PR #12 docs,
+   Sayobot/Sayo_CLI (legacy o2 protocol, Report ID 0x02; NOT used by this device; on some
+   models 0x02 is the firmware-flash path, so never send 0x02 frames).
+2. The vendor configurator is a Flutter web app: `https://sayodevice.com/main.dart.js` (UI and
+   mode tables) and `https://sayodevice.com/pkg/sayo_lib_rs_bg.wasm` (Rust protocol library via
+   flutter_rust_bridge). Download them to a scratch directory; analyse offline only.
+3. Opcodes: header bytes are built as the constant `(cmd<<8)|0x12`, stored with i32.store or
+   i32.store16. Record commands store the cmd byte with i32.store8. API names (e.g.
+   `sayo_device_set_password`) appear as strings in dispatcher func 1241. Follow the vtable
+   pointers near each name → element table → functions → call tree to find the cmd.
+   `tools/trace.py <wasm>` sets up `OPS`, `roots(name)`, `tree(f, depth)`. Checked against the
+   known commands 0x0d, 0x10, 0x11, 0x12.
+
+## Safety rules
+- Never send 0x05, 0x06, 0x0e or 0x18, or any Report ID 0x02 frame.
+- Never probe unidentified opcodes. Identify them in the WASM first.
+- Before writing, run `backup` (it now includes text and script slots). Use read-modify-write so record headers are preserved, and
+  verify writes by readback. Test with `--no-save` first.
