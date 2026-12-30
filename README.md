@@ -9,6 +9,9 @@ model 0x0006  firmware 0x007a
 `sayo.py` sets what each key on a **SayoDevice 2x3 RGB** macropad does, and its colour, without
 the official web configurator. It is a single Python 3 file.
 
+> **Prefer a window?** [`gui/`](gui/README.md) has *Sayo Pad*, a desktop app (Rust) that
+> does the same things with buttons and colour pickers, for macOS and Linux.
+
 > **Status.** It has been tested on Linux. The macOS path should work but has not yet been run
 > against the real device. The features marked *(untested on hardware)* below have only been
 > tried against a simulated device.

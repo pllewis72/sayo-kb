@@ -11,6 +11,28 @@ worked out on Linux on 2026-12-30, then moved to a MacBook.
   `python3 sayo.py restore sayo-backup-original.json`. Password, string and script slots were
   all empty at the factory, so they aren't in it. **Not present on the Mac** (left on the Linux
   machine?). Backups made by the current `sayo.py` also include text and script slots.
+- `gui/`: **Sayo Pad**, a Rust + egui (eframe 0.38) desktop app for macOS and Linux that does
+  what `sayo.py` does (see `gui/README.md`). Started 2026-12-30.
+  - Rust comes from Homebrew's keg-only rustup: use
+    `export PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH` (the user hasn't added it
+    to ~/.zshrc). The `x86_64-unknown-linux-gnu` target is installed, so
+    `cargo clippy --target x86_64-unknown-linux-gnu` type-checks the Linux code.
+  - eframe 0.38 API: `App::ui(&mut self, ui, frame)` (not `update`), `egui::Panel::top(..).show(ui, ..)`,
+    `Id::unique`, `ColorImage::resolution()`/`pixels()`. Check `~/.cargo/registry/src` before guessing.
+  - Transports: hidapi with the `macos-shared-device` feature on macOS; on Linux, a libc port of
+    sayo.py's hidraw/usbfs code (no C dependencies).
+  - `src/protocol.rs`'s `Cmd` enum leaves out 0x05/0x06/0x0e/0x18, so they can't be sent.
+  - `gui/make-app.sh` builds `~/Applications/Sayo Pad.app` (bundle id `local.sayo-pad`, ad-hoc
+    signed, icon from `assets/icon.png`, which `assets/make-icon.py` draws). Installed and
+    launched via `open` in demo mode on 2026-12-30. It hasn't been opened against the real pad
+    as a bundle yet, which is when the app's own Input Monitoring prompt would appear.
+  - `--demo` uses `src/sim.rs` (a frame-level simulated pad). `--screenshot F` renders a PNG, so
+    the layout can be checked without screen capture. `--probe` is a read-only dump.
+  - Tested: 13 unit tests; real pad read via `--probe` and the GUI (read-only). Writes from
+    the GUI have NOT been tried on hardware. The Linux build has NOT been run, only type-checked.
+  - Its script assembler matches sayo.py byte for byte (`src/script_py_cases.rs` is generated
+    from sayo.py). It also lets `;` and `#` appear inside quotes. The disassembler turns slot
+    bytes back into statements (runs of typed characters become `TYPE "..."`).
 - `tools/wasmdis.py`, `tools/trace.py`: a minimal WASM decoder used to reverse-engineer the
   vendor's protocol library (see "How the protocol was found").
 
