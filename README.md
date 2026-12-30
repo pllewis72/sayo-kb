@@ -208,6 +208,34 @@ and have the computer react to that combo. Describe it once in a JSON file:
 
 ---
 
+## 6b. Encrypted text slots (`sayo_secure.py`)
+
+`sayo_secure.py` stores text in the pad **encrypted**. The key lives in `~/.sayo_key` on your
+computer, so anyone who reads the pad (with `sayo.py`, or by borrowing it) sees only base64
+gibberish. Without the key file, the text can't be read.
+
+```sh
+python3 sayo_secure.py keygen          # once: create ~/.sayo_key (readable only by you)
+python3 sayo_secure.py set 0           # asks for the secret twice, stores it from slot 0
+python3 sayo_secure.py list            # what's stored; add --reveal to show the secrets
+python3 sayo_secure.py show 0          # print one secret
+python3 sayo_secure.py copy 0          # copy it to the clipboard
+python3 sayo_secure.py clear 0         # erase it
+```
+
+- **Back up `~/.sayo_key`** somewhere safe. If you lose it, the stored secrets are gone for
+  good. `keygen` refuses to replace an existing key; `keygen --force` keeps the old one as
+  `~/.sayo_key.bak-…`.
+- Encryption adds 36 bytes, so a secret spans several text slots: up to 12 characters take 2
+  slots, up to 36 take 3. One secret can be at most 219 characters. `list` shows which slots
+  each secret uses.
+- `set` without the text prompts for it, which keeps it out of your shell history.
+- **A pad key can't type these secrets.** The pad can't decrypt, so a key set to one of these
+  slots (`sayo.py set-text`) would type the base64 text. Use `show` or `copy` instead.
+- Encryption uses Python's standard library only (HMAC-SHA256 as the cipher and to detect
+  tampering). The secret exists unencrypted only in the program's memory while it runs, and on
+  your screen or clipboard if you `show` or `copy` it.
+
 ## 7. Command reference
 
 | Command | Purpose |
@@ -227,6 +255,7 @@ and have the computer react to that combo. Describe it once in a JSON file:
 | `set-raw K MODE:P0:P1:P2:P3 [--light]` | write raw bytes (experts) |
 | `send OPCODE INDEX [HEX]` | send a raw protocol command (experts) |
 | `export-hammerspoon MAP` / `listen MAP` | run computer commands from keys |
+| `sayo_secure.py keygen\|set\|list\|show\|copy\|clear` | encrypted text slots (section 6b) |
 
 Key commands also take `--layer N`, and every write command takes `--no-save`.
 Put the global options **before** the command: `--debug` shows the raw USB frames, and

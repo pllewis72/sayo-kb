@@ -2,3 +2,4 @@ c
 __pycache__
 backup*.json
 .DS_Store
+.sayo_key*

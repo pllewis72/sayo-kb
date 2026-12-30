@@ -27,6 +27,18 @@ for capturing samples. Work started on Linux on 2026-12-30 and continued on a Ma
 - `backup-2026-12-30-mac.json` (local, ignored): the pad just before the factory reset.
 - `sayo-backup-original.json`: the original factory key/light backup, still on the Linux
   machine (not on the Mac).
+- `sayo_secure.py` (2026-12-30): encrypted text slots, standard library only. It imports
+  sayo.py for all device I/O. The key is 32 random bytes, base64-encoded in `~/.sayo_key`
+  (`SAYO_KEY_FILE` overrides it; created 0600; refuses group/other-readable files; `keygen`
+  never overwrites, and `--force` moves the old key to `.bak-<time>`). Crypto: sub-keys via
+  HMAC-SHA256(key, label); keystream HMAC-SHA256(enc_key, nonce‖ctr32); tag
+  HMAC-SHA256(mac_key, header‖nonce‖ct)[:16], encrypt-then-MAC, 16-byte random nonce.
+  Record = `SY` | 1 | total_len | nonce | ct | tag, base64-encoded in 32-char pieces over
+  consecutive text slots (36 B overhead: ≤12 chars → 2 slots, ≤36 → 3, max 219). Commands:
+  keygen, list [--reveal], show, copy, set [text: prompts if omitted] [--force], clear.
+  Tested against a simulated pad, plus a read-only `list` on the real pad. No key exists
+  yet, and nothing encrypted has been written to the real pad. The pad can't decrypt, so a
+  mode-8 key on these slots types base64 (`set` warns about this). The user chose this design.
 - `gui/`: the Sayo Pad app (see below).
 - `tools/wasmdis.py`, `tools/trace.py`: a minimal WASM decoder used to reverse-engineer the
   vendor's protocol library (see "How the protocol was found").
