@@ -49,6 +49,7 @@ except ImportError:  # Windows
 import glob
 import json
 import os
+import re
 import select
 import struct
 import subprocess
@@ -581,12 +582,15 @@ def assemble(src):
     raw hex bytes via DB 11 04 ..., SLEEP n (picks SLEEP or SLEEP_U16)."""
     import shlex
     code = bytearray()
+    last = None
     for stmt in src.replace("\n", ";").split(";"):
-        stmt = stmt.split("#")[0].strip()
+        # comment = '#' at the start or followed by a space, so LED_COL #rrggbb still works
+        stmt = re.sub(r"(^|\s)#(\s.*)?$", "", stmt).strip()
         if not stmt:
             continue
         tok = shlex.split(stmt)
         op, args = tok[0].upper(), tok[1:]
+        last = op
         if op == "TYPE":
             code += _type_text(args[0], _num(args[1]) if len(args) > 1 else 15)
             continue
@@ -615,8 +619,8 @@ def assemble(src):
             code += bytes((opc, _num(args[0]), _num(args[1]) & 0xFF))
         elif kind == "rgb":
             code += bytes((opc,)) + bytes.fromhex(args[0].lstrip("#"))
-    if not code or code[-1] not in (0xFF, 0x00):
-        code.append(0xFF)  # always terminate
+    if last not in ("EXIT", "END"):
+        code.append(0xFF)  # always terminate (checks the last op, not the last byte)
     return bytes(code)
 
 # --------------------------------------------------------------------------- commands
