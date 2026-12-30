@@ -1,38 +1,33 @@
 # SayoDevice 2x3 RGB programmer — project context
 
-Goal: a Python 3 command-line tool (`sayo.py`) for Linux and macOS that **fully replaces Sayo's
-official web configurator** (sayodevice.com) for the user's macropad. The user does not want
-to use the official configurator at all, including for capturing samples. Everything here was
-worked out on Linux on 2026-12-30, then moved to a MacBook.
+Goal: tools for Linux and macOS that **fully replace Sayo's official web configurator**
+(sayodevice.com) for the user's macropad: the command-line `sayo.py` and the desktop app
+*Sayo Pad* (`gui/`). The user does not want to use the official configurator at all, including
+for capturing samples. Work started on Linux on 2026-12-30 and continued on a MacBook.
+
+## Repository
+- **Public** GitHub repo (`origin`, branch `main`). The user commits as themselves. Their name and
+  Gmail on commits are fine.
+- **Don't commit personal data.** On 2026-12-30 the history was rewritten and force-pushed to
+  remove the device's USB serial number and a personal folder path. Keep both out: use
+  `/path/to/...` in examples, and never paste the serial or macOS `DevSrvsID:` numbers into
+  tracked files. Scan staged files before committing.
+- `.gitignore`: `backup*.json` (device backups contain a hardware ID), `.DS_Store`,
+  `__pycache__`, `c`, and `gui/target/`. `sayo-factory.json` is tracked (the user committed it).
+- A clone on the Linux machine still has the pre-rewrite history: reset it with
+  `git fetch && git reset --hard origin/main`, and never push from it before doing that.
+- The user wants changes merged to `main`. Ask before committing or pushing.
 
 ## Files
-- `sayo.py`: the tool, a single file. Linux: standard library only. macOS/Windows: needs `hidapi`.
-- `sayo-backup-original.json`: the factory key and light records. Restore with
-  `python3 sayo.py restore sayo-backup-original.json`. Password, string and script slots were
-  all empty at the factory, so they aren't in it. **Not present on the Mac** (left on the Linux
-  machine?). Backups made by the current `sayo.py` also include text and script slots.
-- `gui/`: **Sayo Pad**, a Rust + egui (eframe 0.38) desktop app for macOS and Linux that does
-  what `sayo.py` does (see `gui/README.md`). Started 2026-12-30.
-  - Rust comes from Homebrew's keg-only rustup: use
-    `export PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH` (the user hasn't added it
-    to ~/.zshrc). The `x86_64-unknown-linux-gnu` target is installed, so
-    `cargo clippy --target x86_64-unknown-linux-gnu` type-checks the Linux code.
-  - eframe 0.38 API: `App::ui(&mut self, ui, frame)` (not `update`), `egui::Panel::top(..).show(ui, ..)`,
-    `Id::unique`, `ColorImage::resolution()`/`pixels()`. Check `~/.cargo/registry/src` before guessing.
-  - Transports: hidapi with the `macos-shared-device` feature on macOS; on Linux, a libc port of
-    sayo.py's hidraw/usbfs code (no C dependencies).
-  - `src/protocol.rs`'s `Cmd` enum leaves out 0x05/0x06/0x0e/0x18, so they can't be sent.
-  - `gui/make-app.sh` builds `~/Applications/Sayo Pad.app` (bundle id `local.sayo-pad`, ad-hoc
-    signed, icon from `assets/icon.png`, which `assets/make-icon.py` draws). Installed and
-    launched via `open` in demo mode on 2026-12-30. It hasn't been opened against the real pad
-    as a bundle yet, which is when the app's own Input Monitoring prompt would appear.
-  - `--demo` uses `src/sim.rs` (a frame-level simulated pad). `--screenshot F` renders a PNG, so
-    the layout can be checked without screen capture. `--probe` is a read-only dump.
-  - Tested: 13 unit tests; real pad read via `--probe` and the GUI (read-only). Writes from
-    the GUI have NOT been tried on hardware. The Linux build has NOT been run, only type-checked.
-  - Its script assembler matches sayo.py byte for byte (`src/script_py_cases.rs` is generated
-    from sayo.py). It also lets `;` and `#` appear inside quotes. The disassembler turns slot
-    bytes back into statements (runs of typed characters become `TYPE "..."`).
+- `sayo.py`: the CLI, a single file. Linux: standard library only. macOS/Windows: needs `hidapi`.
+- `README.md`: user guide for `sayo.py`. `gui/README.md`: user guide for the app.
+- `sayo-factory.json`: factory settings for this pad (keys, lights, all text and script slots
+  empty), rebuilt from a Mac backup. `restore sayo-factory.json` resets the pad. It doesn't
+  cover 0x12 colour tables, 0x03 options, 0x17 strings or 0x19 names (never written by us).
+- `backup-2026-12-30-mac.json` (local, ignored): the pad just before the factory reset.
+- `sayo-backup-original.json`: the original factory key/light backup, still on the Linux
+  machine (not on the Mac).
+- `gui/`: the Sayo Pad app (see below).
 - `tools/wasmdis.py`, `tools/trace.py`: a minimal WASM decoder used to reverse-engineer the
   vendor's protocol library (see "How the protocol was found").
 
@@ -48,23 +43,20 @@ worked out on Linux on 2026-12-30, then moved to a MacBook.
 
 ## Platform notes
 - **Linux:** the kernel's usbhid probe of interface 1 times out (`-110`, about 36 s after
-  plugging in), so it gets no hidraw node. `sayo.py` claims the interface through usbfs
-  ioctls on `/dev/bus/usb/BBB/DDD`. It needs the udev rule
+  plugging in), so it gets no hidraw node. Both tools claim the interface through usbfs
+  ioctls on `/dev/bus/usb/BBB/DDD`. This needs the udev rule
   `SUBSYSTEMS=="usb", ATTRS{idVendor}=="8089", MODE="0660", TAG+="uaccess"`
   in `/etc/udev/rules.d/70-sayodevice.rules`. Wait about 40 s after replugging.
-- **macOS: NOT YET TESTED ON REAL HARDWARE.** It uses the hidapi path (`HidapiTransport`).
-  Install with `python3 -m pip install hidapi`; a venv may be needed with Homebrew Python.
-  It picks the interface with usage page 0xFF11, falling back to interface 1 or any page
-  ≥0xFF00. If no config interface is found, it prints every interface hidapi sees. Some
-  backends strip the report id from replies; the code re-adds it. This path was tested on
-  Linux only, through a stand-in `hid` module. Expected to work, because the official
-  configurator uses WebHID in Chrome on macOS.
-- **macOS findings (2026-12-30):** hidapi 0.16.0 is installed in the venv `~/workspace/venv/sayo`
-  (Homebrew python3 has no `hid`). On macOS, interface 1 is one composite HID device
-  (`DevSrvsID:…`) with collections 0xFF00/1, 0xFF11/2, keyboard 1/6, mouse 1/2, 1/1 and consumer
-  0x0C/1. Because of the keyboard collection, opening it fails with `0xE00002E2 not permitted`
-  until the terminal app (iTerm) gets **Input Monitoring** permission. `sayo.py` now opens
-  non-exclusively (`hid_darwin_set_open_exclusive(0)` via ctypes) and prints this hint.
+- **macOS works on real hardware** (hidapi). Interface 1 is one composite HID device with
+  collections 0xFF00/1, 0xFF11/2 (config), keyboard 1/6, mouse 1/2, 1/1 and consumer 0x0C/1.
+  Pick usage page 0xFF11, falling back to interface 1 or any page ≥0xFF00. Some backends strip
+  the report id from replies, so re-add it.
+  - Open **non-exclusively**: `sayo.py` calls `hid_darwin_set_open_exclusive(0)` via ctypes;
+    the app uses hidapi's `macos-shared-device` feature.
+  - Because of the keyboard collection, opening fails with `0xE00002E2 not permitted` until
+    the app doing the opening has **Input Monitoring** permission. From a terminal, that's the
+    terminal (iTerm has it). `Sayo Pad.app` needs its own.
+  - Python: hidapi 0.16.0 is in the venv `~/workspace/venv/sayo` (Homebrew python3 has no `hid`).
 - `listen` (runs shell commands on key combos) is Linux-only (evdev + EVIOCGRAB). On macOS,
   use `export-hammerspoon map.json` instead.
 
@@ -132,7 +124,7 @@ Effects: 0 static, 1 indicator, 2 breathing, 3 breathing once, 4 wave, 6 switch,
 - Payload `u32 addr` → reply `u32 addr` + 52 data bytes.
 - Payload `u32 addr + data` (≤52 B) → write. **Writes go in whole 4-byte words**: an
   unaligned tail byte gets dropped. `sayo.py` pads with 0x00 (END).
-- A key runs script slot N with **mode 64+N (assumed; awaiting the user's hardware test)**.
+- A key runs script slot N with **mode 64+N (assumed, unconfirmed: see Current device state)**.
   The 4 key params are passed into script registers.
 - VM (manual: Sayobot/SayoDevice_manual docs/en/docs/std/web_hid/script.md), little-endian:
   `00 END`, `FF EXIT`, `06 n` sleep n ms, `0D u16` sleep, `05 n` sleep n×256,
@@ -155,6 +147,7 @@ key still points at the slot), `send OPCODE INDEX [hex] [--force]`,
 `listen map.json` (Linux), `export-hammerspoon map.json`.
 Global flags: `--debug` prints raw frames, `--hidapi` forces the hidapi path.
 Write commands save to flash unless given `--no-save`.
+In scripts, a comment is `#` at the start or followed by a space, so `LED_COL #ff0000` works.
 
 ### Slots (concept)
 Text (cmd 0x16, 16 slots) and scripts (cmd 0x1a, 8 slots) are numbered tables separate from the
@@ -171,28 +164,63 @@ changes every key that points to it.
   backups without `passwords`/`scripts` leave the slots as they are.
 - `backup` and `restore` with slots worked on hardware (2026-12-30). `clear-slot` has only
   been tested against a simulated device.
+- Known sayo.py quirk: `set-script` splits on every `;` and treats ` # ` as a comment even
+  inside quotes, so `TYPE "a;b"` breaks. The GUI's assembler handles quotes properly.
+
+## Sayo Pad (gui/): Rust + egui desktop app
+- Rust comes from Homebrew's keg-only rustup. If `cargo` isn't found, run
+  `export PATH=/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH` (the user was told to add
+  this to ~/.zshrc). Rust 1.101. The `x86_64-unknown-linux-gnu` target is installed, so
+  `cargo clippy --target x86_64-unknown-linux-gnu` type-checks the Linux code. Keep both
+  targets clippy-clean and `cargo test` green (13 tests).
+- eframe/egui **0.38** API differs from older docs: `App::ui(&mut self, ui, frame)` (not
+  `update`), `egui::Panel::top/left(..).show(ui, ..)`, `CentralPanel::default().show(ui, ..)`,
+  `Modal::new(Id::unique(..))`, `ColorImage::resolution()`/`pixels()`, `ui.close()` in menus.
+  Read `~/.cargo/registry/src/*/egui-0.38.1` before guessing.
+- Layout: `protocol.rs` (frames; the `Cmd` enum leaves out 0x05/0x06/0x0e/0x18, so they can't
+  be sent), `transport.rs` (hidapi on macOS; a libc port of sayo.py's hidraw/usbfs code on
+  Linux, no C deps), `device.rs` (port of `Sayo`, readback-verified writes), `model.rs`
+  (records, factory defaults), `keys.rs`, `script.rs` (assembler + disassembler),
+  `backup.rs` (sayo.py JSON format), `worker.rs` (background thread owning the device; UI sends
+  closures over a `Session`), `sim.rs` (frame-level simulated pad), `app.rs` (UI).
+- The UI writes to RAM immediately, shows "Unsaved changes", and has a Save to flash button.
+  It asks before quitting with unsaved changes. Restore and factory reset offer "save afterwards".
+- The script assembler matches sayo.py byte for byte: `src/script_py_cases.rs` is generated
+  from sayo.py (with `json.dumps` for the strings). Regenerate it if sayo.py's assembler
+  changes. The disassembler turns runs of typed characters back into `TYPE "..."`.
+- Flags: `--demo` (simulated pad), `--probe` (read-only text dump of the real pad), `--debug`,
+  `--screenshot F` (renders a PNG and exits: **use this to check layout**, with `--demo`
+  so nothing touches hardware), `--tab keys|text|scripts`, `--key N`.
+- Install: `gui/make-app.sh` builds `~/Applications/Sayo Pad.app` (bundle id `local.sayo-pad`,
+  ad-hoc signed, icon `assets/icon.png` drawn by `assets/make-icon.py`). It swaps the bundle in
+  only once the new one is complete. Or run `cargo install --path gui` for a `sayo-gui` command.
+- Tested 2026-12-30: unit tests, the real pad read via `--probe` and the GUI (read-only), and
+  the .app launched via `open` in demo mode. **Not yet tested:** any write from the GUI on
+  hardware, the .app against the real pad (its own Input Monitoring prompt), and running on Linux.
 
 ## Current device state (2026-12-30, Mac)
 - **Factory defaults**, restored with `restore sayo-factory.json` and saved to flash. This was
-  the first `save` (0x0d) run on this device; it worked.
-- `sayo-factory.json` (gitignored, like all `*.json`) was rebuilt from
-  `backup-2026-12-30-mac.json`: keys 0-5 type 1-6 on L0/L1, L2-4 empty, light L0 `00 01 64 64
-  40 40 40 01` (grey, while pressed, on/off 100), L1-4 zero with byte 7 = 01; all text and
-  script slots empty. Doesn't cover 0x12 colour tables, 0x03 options, 0x17 strings or 0x19 names.
-- The macOS hidapi path works on real hardware.
+  the first `save` (0x0d) run on this device; it worked. Nothing has been written since.
 - The green-at-rest/red-while-pressed test on key 2 (script slot 1 = mode 65:
   `LED_CTRL 2; LED_COL #ff0000; PRESS_GK 3; WAIT_IF_PRESS; RELEASE_GK 3; LED_CTRL 255`) **did
   not work**, and the user didn't say how. So whether mode 64+N runs a script, and whether
-  script LED n = key n, are both still unconfirmed.
+  script LED n = key n, are both still unconfirmed. The GUI shows a warning on "Run script".
+  If mode 64+N is wrong, look at how the Dart code builds the script key mode (search
+  main.dart.js near `"\\uarg0\\uarg1\\uarg2\\uarg3~script"`). Built-in light effects 6/7
+  ("switch") with the 0x12 colour tables might give two colours without a script (unexplored).
 - Script persistence is unclear: slot 0 survived an unplug without `save`, but slot 1 was
   empty again before the reset.
+- Text-slot (mode 8) keys have not been confirmed on hardware either.
 
 ## Open items / next steps
-1. (Done: macOS hidapi works.)
-2. Confirm the text (mode 8) and script (mode 64+N) keys on hardware.
-3. Test `clear-slot` on hardware (`--no-save` first).
-4. Optional: script names (0x19 write), strings (0x17, Windows-only typing), media/mouse
-   helpers (the modes are known), and decoding the 0x03 options record.
+1. GUI on hardware: open `Sayo Pad.app` with the pad, grant Input Monitoring, change a light,
+   check it, Save to flash.
+2. Build and run the GUI on the Linux machine (reset its clone first; see Repository).
+3. Confirm text (mode 8) and script (mode 64+N) keys on hardware. Ask the user exactly what
+   happens when they press the key.
+4. Test `clear-slot` on hardware (`--no-save` first).
+5. Optional: script names (0x19 write), strings (0x17, Windows-only typing), media/mouse
+   editors (the modes are known), decoding the 0x03 options record, a Linux `.desktop` file.
 
 ## How the protocol was found (to repeat or extend)
 1. Public reverse-engineering: ieremi/osikiri (v2 framing, 56-B records),
@@ -210,7 +238,10 @@ changes every key that points to it.
    known commands 0x0d, 0x10, 0x11, 0x12.
 
 ## Safety rules
-- Never send 0x05, 0x06, 0x0e or 0x18, or any Report ID 0x02 frame.
+- Never send 0x05, 0x06, 0x0e or 0x18, or any Report ID 0x02 frame. In the GUI they can't be
+  represented. Don't add them to `Cmd`.
 - Never probe unidentified opcodes. Identify them in the WASM first.
-- Before writing, run `backup` (it now includes text and script slots). Use read-modify-write so record headers are preserved, and
-  verify writes by readback. Test with `--no-save` first.
+- Before writing, run `backup` (it includes text and script slots). Use read-modify-write so
+  record headers are preserved, and verify writes by readback. Test with `--no-save` first.
+- Test GUI changes with `--demo`. Only use the real pad read-only unless the user agrees to a
+  write.
